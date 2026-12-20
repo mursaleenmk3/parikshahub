@@ -1,0 +1,1354 @@
+openapi: 3.0.3
+
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: |
+    Examination management API covering candidate registration,
+    applications, payments, allocation, admit cards, answer sheet
+    processing and result publication.
+
+    Service-specific servers identify the owning microservice.
+    Payment gateway and fault-injection endpoints are intended
+    exclusively for local demonstration and testing.
+
+servers:
+  - url: http://localhost:3001
+    description: Application Service
+
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Applications
+  - name: Payments
+  - name: Logistics
+  - name: Admit Cards
+  - name: Evaluation
+  - name: Results
+  - name: Payment Simulator
+  - name: Fault Injection
+
+paths:
+
+  /health:
+    servers:
+      - url: http://localhost:3001
+        description: Application
+      - url: http://localhost:3002
+        description: Logistics
+      - url: http://localhost:3003
+        description: Evaluation
+    get:
+      tags: [Health]
+      summary: Check service and database availability
+      responses:
+        '200':
+          description: Service is available
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: string
+                  status:
+                    type: string
+                  database:
+                    type: string
+        '503':
+          description: Application database unavailable
+        '500':
+          description: Logistics or Evaluation health check failed
+
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a candidate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Candidate registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Candidate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Email already registered
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate a candidate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 1
+                  format: password
+      responses:
+        '200':
+          description: Authentication successful
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+                    description: Candidate JWT valid for two hours
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Invalid credentials
+
+  /applications:
+    post:
+      tags: [Applications]
+      summary: Submit an examination application
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationRequest'
+      responses:
+        '201':
+          description: Application created with a fee of 50000 paise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Application already submitted
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags: [Applications]
+      summary: List authenticated candidate's applications
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Candidate applications with payment details
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Application'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /payments/{applicationId}/pay:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    post:
+      tags: [Payments]
+      summary: Initiate or retrieve an existing fee payment
+      description: |
+        Uses a stable merchant reference to prevent duplicate charges.
+        A gateway timeout leaves the payment under verification.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: x-simulate-timeout
+          in: header
+          required: false
+          description: |
+            Set to true to simulate a gateway timeout when local
+            fault injection is enabled.
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          description: Payment confirmed or already paid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '202':
+          description: Payment verification pending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Application not found or not owned by candidate
+        '409':
+          description: Payment not required
+
+  /payments/{applicationId}/reconcile:
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    post:
+      tags: [Payments]
+      summary: Reconcile an uncertain payment with the gateway
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Payment confirmed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '202':
+          description: Payment verification still pending
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Payment not found
+
+  /payments/callback:
+    post:
+      tags: [Payments]
+      summary: Process signed payment gateway callback
+      description: |
+        Validates an HMAC-SHA256 signature over the JSON array
+        containing merchantReference, transactionId, amountPaise
+        and status. Duplicate callbacks are handled idempotently.
+      security:
+        - gatewaySignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaidCharge'
+      responses:
+        '200':
+          description: Callback processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          description: Invalid callback
+        '401':
+          description: Missing or invalid gateway signature
+
+  /admin/allocate:
+    servers:
+      - url: http://localhost:3002
+    post:
+      tags: [Logistics]
+      summary: Queue examination seat allocation
+      security:
+        - adminKey: []
+      requestBody:
+        $ref: '#/components/requestBodies/ExamRequest'
+      responses:
+        '202':
+          description: Allocation run queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/allocation-runs/{runId}:
+    servers:
+      - url: http://localhost:3002
+    parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Logistics]
+      summary: Retrieve allocation job status
+      security:
+        - adminKey: []
+      responses:
+        '200':
+          description: Allocation run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Allocation run not found
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/admit-cards:
+    servers:
+      - url: http://localhost:3002
+    post:
+      tags: [Admit Cards]
+      summary: Queue admit card generation
+      security:
+        - adminKey: []
+      requestBody:
+        $ref: '#/components/requestBodies/ExamRequest'
+      responses:
+        '202':
+          description: Admit card generation requested
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cardsCreated:
+                    type: integer
+                  jobsCreated:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /candidate/allocations:
+    servers:
+      - url: http://localhost:3002
+    get:
+      tags: [Logistics]
+      summary: View own allocations and admit card status
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Eligible applications with seat and card details
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    examId:
+                      type: string
+                    allocation:
+                      type: object
+                      nullable: true
+                    admitCards:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                          version:
+                            type: integer
+                          readyAt:
+                            type: string
+                            format: date-time
+                            nullable: true
+                          revokedAt:
+                            type: string
+                            format: date-time
+                            nullable: true
+                  additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /candidate/admit-cards/{applicationId}/download:
+    servers:
+      - url: http://localhost:3002
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    get:
+      tags: [Admit Cards]
+      summary: Download own admit card as PDF
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Admit card PDF
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: 'attachment; filename="admit-card.pdf"'
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Admit card not found or not owned by candidate
+        '409':
+          description: Admit card unavailable, not ready or revoked
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /verify/admit-card/{token}:
+    servers:
+      - url: http://localhost:3002
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Admit Cards]
+      summary: Verify public admit card QR token
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/exams/{examId}/candidates:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      tags: [Evaluation]
+      summary: List imported examination candidates
+      security:
+        - adminKey: []
+      responses:
+        '200':
+          description: Imported candidate snapshots
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    applicationId:
+                      type: string
+                    candidateName:
+                      type: string
+                    shiftNumber:
+                      type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/batches:
+    servers:
+      - url: http://localhost:3003
+    post:
+      tags: [Evaluation]
+      summary: Initialize or resume an answer sheet batch
+      description: |
+        Batches are deduplicated using the examination identifier
+        and complete batch checksum.
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+      responses:
+        '200':
+          description: Existing or newly initialized batch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanBatch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/batches/{batchId}/chunks/{chunkNumber}:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: chunkNumber
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+    put:
+      tags: [Evaluation]
+      summary: Upload or retry an individual binary chunk
+      security:
+        - adminKey: []
+      parameters:
+        - name: x-chunk-checksum
+          in: header
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{64}$'
+          description: SHA-256 checksum of the binary chunk
+      requestBody:
+        required: true
+        description: Binary content, between 1 byte and 1 MiB
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Chunk stored or existing duplicate returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batchId:
+                    type: string
+                  chunkNumber:
+                    type: integer
+                  checksum:
+                    type: string
+                  objectKey:
+                    type: string
+                  sizeBytes:
+                    type: integer
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          description: |
+            Chunk processing failure, including checksum mismatch,
+            conflicting content or invalid batch state.
+
+  /admin/batches/{batchId}:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - $ref: '#/components/parameters/BatchId'
+    get:
+      tags: [Evaluation]
+      summary: Retrieve upload progress and missing chunks
+      security:
+        - adminKey: []
+      responses:
+        '200':
+          description: Current batch status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batchId:
+                    type: string
+                  status:
+                    type: string
+                  receivedChunks:
+                    type: integer
+                  missingChunks:
+                    type: array
+                    items:
+                      type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/batches/{batchId}/finalize:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - $ref: '#/components/parameters/BatchId'
+    post:
+      tags: [Evaluation]
+      summary: Finalize upload and queue answer sheet processing
+      security:
+        - adminKey: []
+      responses:
+        '202':
+          description: Batch processing requested
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanBatch'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          description: Incomplete upload or batch processing failure
+
+  /admin/keys:
+    servers:
+      - url: http://localhost:3003
+    post:
+      tags: [Evaluation]
+      summary: Create a versioned answer key
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerKeyRequest'
+      responses:
+        '201':
+          description: New answer key version created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Record'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/results/revisions:
+    servers:
+      - url: http://localhost:3003
+    post:
+      tags: [Results]
+      summary: Request scoring or a corrected result revision
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [examId, reason]
+              properties:
+                examId:
+                  type: string
+                  minLength: 1
+                reason:
+                  type: string
+                  minLength: 1
+      responses:
+        '202':
+          description: Result revision queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultRevision'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/exams/{examId}/revisions:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      tags: [Results]
+      summary: List result revisions in descending version order
+      security:
+        - adminKey: []
+      responses:
+        '200':
+          description: Examination result revisions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ResultRevision'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/results/{revisionId}/schedule:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - name: revisionId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [Results]
+      summary: Schedule a validated revision for publication
+      description: |
+        Requires final answer keys, completed batches and scored
+        answer sheets. Publication may occur immediately if the
+        scheduled time has arrived.
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheduledAt]
+              properties:
+                scheduledAt:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Updated result revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultRevision'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          description: Publication validation or scheduling failed
+
+  /admin/clock:
+    servers:
+      - url: http://localhost:3003
+    post:
+      tags: [Fault Injection]
+      summary: Override publication clock for local testing
+      description: |
+        Available only when ENABLE_FAULT_INJECTION is true.
+        A null value resets the clock to the actual current time.
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [time]
+              properties:
+                time:
+                  type: string
+                  format: date-time
+                  nullable: true
+      responses:
+        '200':
+          description: Updated service clock
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  now:
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Clock override disabled
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /candidate/results/{applicationId}:
+    servers:
+      - url: http://localhost:3003
+    parameters:
+      - $ref: '#/components/parameters/ApplicationId'
+    get:
+      tags: [Results]
+      summary: Retrieve own latest published result
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Published marks and revision comparison
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateResult'
+        '202':
+          description: Result not published yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Candidate or result entry not available
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /charges:
+    servers:
+      - url: http://localhost:4001
+    post:
+      tags: [Payment Simulator]
+      summary: Create or retrieve an idempotent simulated charge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merchantReference, amountPaise]
+              properties:
+                merchantReference:
+                  type: string
+                  minLength: 1
+                amountPaise:
+                  type: integer
+                  minimum: 1
+                simulateTimeout:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: Simulated charge confirmed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaidCharge'
+        '400':
+          description: Invalid payment request
+        '409':
+          description: Payment reference amount mismatch
+
+  /charges/{reference}:
+    servers:
+      - url: http://localhost:4001
+    parameters:
+      - $ref: '#/components/parameters/PaymentReference'
+    get:
+      tags: [Payment Simulator]
+      summary: Retrieve existing simulated charge
+      responses:
+        '200':
+          description: Existing payment charge
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaidCharge'
+        '404':
+          description: Payment not found
+
+  /simulate/callback/{reference}:
+    servers:
+      - url: http://localhost:4001
+    parameters:
+      - $ref: '#/components/parameters/PaymentReference'
+    post:
+      tags: [Payment Simulator]
+      summary: Deliver a simulated signed payment callback
+      responses:
+        '200':
+          description: Callback accepted by Application service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallbackResult'
+        '404':
+          description: Payment not found
+        '502':
+          description: Application service rejected the callback
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallbackResult'
+
+components:
+
+  securitySchemes:
+
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Candidate authentication using HS256 JWT
+
+    adminKey:
+      type: apiKey
+      in: header
+      name: x-admin-key
+      description: Local administrative API key
+
+    gatewaySignature:
+      type: apiKey
+      in: header
+      name: x-gateway-signature
+      description: Hex-encoded HMAC-SHA256 payment callback signature
+
+  parameters:
+
+    ApplicationId:
+      name: applicationId
+      in: path
+      required: true
+      schema:
+        type: string
+
+    ExamId:
+      name: examId
+      in: path
+      required: true
+      schema:
+        type: string
+
+    BatchId:
+      name: batchId
+      in: path
+      required: true
+      schema:
+        type: string
+
+    PaymentReference:
+      name: reference
+      in: path
+      required: true
+      schema:
+        type: string
+
+  requestBodies:
+
+    ExamRequest:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [examId]
+            properties:
+              examId:
+                type: string
+                minLength: 1
+                example: EXAM-2026
+
+  responses:
+
+    BadRequest:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    Unauthorized:
+      description: Missing or invalid authentication
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+
+    Forbidden:
+      description: Access denied
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+
+    InternalError:
+      description: Internal service or business operation failure
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+
+  schemas:
+
+    Record:
+      type: object
+      description: Service-owned database record
+      additionalProperties: true
+
+    Message:
+      type: object
+      properties:
+        message:
+          type: string
+
+    Error:
+      type: object
+      properties:
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties: true
+
+    RegisterRequest:
+      type: object
+      required: [name, email, phone, dateOfBirth, password]
+      properties:
+        name:
+          type: string
+          minLength: 2
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          pattern: '^[0-9]{10}$'
+        dateOfBirth:
+          type: string
+          format: date
+        password:
+          type: string
+          minLength: 8
+          format: password
+          description: Must not exceed 72 bytes
+
+    Candidate:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+
+    ApplicationRequest:
+      type: object
+      required: [examId, districtPreferences]
+      properties:
+        examId:
+          type: string
+          enum: [EXAM-2026]
+        districtPreferences:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+        requiresGroundFloor:
+          type: boolean
+          default: false
+        requiresScribe:
+          type: boolean
+          default: false
+
+    Application:
+      type: object
+      properties:
+        id:
+          type: string
+        candidateId:
+          type: string
+        examId:
+          type: string
+        districtPreferences:
+          type: array
+          items:
+            type: string
+        feePaise:
+          type: integer
+        feeWaived:
+          type: boolean
+        requiresGroundFloor:
+          type: boolean
+        requiresScribe:
+          type: boolean
+        submittedAt:
+          type: string
+          format: date-time
+        eligibleAt:
+          type: string
+          format: date-time
+          nullable: true
+        payment:
+          type: object
+          nullable: true
+          additionalProperties: true
+      additionalProperties: true
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+        applicationId:
+          type: string
+        merchantReference:
+          type: string
+        gatewayTransactionId:
+          type: string
+          nullable: true
+        amountPaise:
+          type: integer
+        status:
+          type: string
+          example: PAID
+      additionalProperties: true
+
+    PaidCharge:
+      type: object
+      required:
+        - merchantReference
+        - transactionId
+        - amountPaise
+        - status
+      properties:
+        merchantReference:
+          type: string
+        transactionId:
+          type: string
+        amountPaise:
+          type: integer
+          minimum: 1
+        chargedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [PAID]
+
+    CallbackResult:
+      type: object
+      properties:
+        callbackResponse:
+          type: integer
+        callbackBody:
+          type: string
+
+    AllocationRun:
+      type: object
+      properties:
+        id:
+          type: string
+        examId:
+          type: string
+        status:
+          type: string
+          example: COMPLETED
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        error:
+          type: string
+          nullable: true
+      additionalProperties: true
+
+    BatchRequest:
+      type: object
+      required:
+        - examId
+        - hubId
+        - shiftNumber
+        - checksum
+        - expectedChunks
+      properties:
+        examId:
+          type: string
+          minLength: 1
+        hubId:
+          type: string
+          minLength: 1
+        shiftNumber:
+          type: integer
+          minimum: 1
+          maximum: 3
+        checksum:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+        expectedChunks:
+          type: integer
+          minimum: 1
+          maximum: 10000
+
+    ScanBatch:
+      type: object
+      properties:
+        id:
+          type: string
+        examId:
+          type: string
+        hubId:
+          type: string
+        shiftNumber:
+          type: integer
+        checksum:
+          type: string
+        expectedChunks:
+          type: integer
+        status:
+          type: string
+          example: UPLOADING
+      additionalProperties: true
+
+    AnswerKeyRequest:
+      type: object
+      required:
+        - examId
+        - shiftNumber
+        - questions
+        - isFinal
+      properties:
+        examId:
+          type: string
+          minLength: 1
+        shiftNumber:
+          type: integer
+          enum: [1, 2, 3]
+        questions:
+          type: array
+          description: Answer-key entries for the 150-question examination
+          minItems: 150
+          maxItems: 150
+          items:
+            type: object
+            properties:
+              correctOptions:
+                type: array
+                items:
+                  type: string
+              dropped:
+                type: boolean
+        isFinal:
+          type: boolean
+        reason:
+          type: string
+
+    ResultRevision:
+      type: object
+      properties:
+        id:
+          type: string
+        examId:
+          type: string
+        version:
+          type: integer
+        status:
+          type: string
+          example: READY
+        reason:
+          type: string
+        scheduledAt:
+          type: string
+          format: date-time
+          nullable: true
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+      additionalProperties: true
+
+    CandidateResult:
+      type: object
+      properties:
+        revisionVersion:
+          type: integer
+        previousRawMarks:
+          type: number
+          nullable: true
+        currentRawMarks:
+          type: number
+        previousNormalized:
+          type: number
+          nullable: true
+        currentNormalized:
+          type: number
+        meritRank:
+          type: integer
+        revisionReason:
+          type: string
+        changedQuestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionChange'
+      additionalProperties: true
+
+    QuestionChange:
+      type: object
+      properties:
+        questionNumber:
+          type: integer
+        selectedAnswer:
+          type: string
+          nullable: true
+        oldCorrectOptions:
+          type: array
+          items:
+            type: string
+        newCorrectOptions:
+          type: array
+          items:
+            type: string
+        previousOutcome:
+          type: string
+        currentOutcome:
+          type: string
+        previousMarks:
+          type: number
+        currentMarks:
+          type: number
+        difference:
+          type: number
