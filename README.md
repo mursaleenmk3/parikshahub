@@ -340,4 +340,5 @@ parikshahub/
 
 ## Walkthrough
 
+[Watch the ParikshaHub walkthrough](https://drive.google.com/file/d/1wEKcFo_vQOcnnVhhCLwgV6pfXXAEYDW9/view?usp=sharing)
 <!-- Insert public walkthrough video link before submission -->
