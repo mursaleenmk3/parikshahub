@@ -7,11 +7,17 @@ type ScoredCandidate = {
   dateOfBirth: Date;
 };
 
+/**
+ * Calculates population statistics for an examination
+ * or an individual shift.
+ */
 function calculateStatistics(values: number[]) {
   const mean =
     values.reduce((sum, value) => sum + value, 0) /
     values.length;
 
+  // Population variance uses the total number of scored
+  // candidates, rather than the sample variance denominator.
   const variance =
     values.reduce(
       (sum, value) => sum + (value - mean) ** 2,
@@ -25,19 +31,32 @@ function calculateStatistics(values: number[]) {
   };
 }
 
+/**
+ * Normalizes raw marks across examination shifts and
+ * generates a deterministic merit list.
+ *
+ * Normalized mark =
+ * ((Raw - Shift Mean) / Shift SD) * Overall SD + Overall Mean
+ */
 export function normalizeAndRank(
   candidates: ScoredCandidate[]
 ) {
+  // An empty examination has no meaningful scoring statistics.
   if (candidates.length === 0) {
     throw new Error("No scored candidates");
   }
 
+  // Raw marks are stored as integer quarter-points to avoid
+  // floating-point accumulation during question-level scoring.
+  // Divide by four to recover actual examination marks.
   const overall = calculateStatistics(
     candidates.map((c) => c.rawQuarterPoints / 4)
   );
 
   const scoresByShift = new Map<number, number[]>();
 
+  // Group candidates by shift because different question
+  // papers may produce different score distributions.
   for (const candidate of candidates) {
     const scores =
       scoresByShift.get(candidate.shiftNumber) ?? [];
@@ -47,6 +66,8 @@ export function normalizeAndRank(
     scoresByShift.set(candidate.shiftNumber, scores);
   }
 
+  // Calculate the mean and standard deviation once per shift,
+  // rather than recalculating them for every candidate.
   const shiftStatistics = new Map(
     [...scoresByShift].map(([shift, scores]) => [
       shift,
@@ -61,6 +82,10 @@ export function normalizeAndRank(
       candidate.shiftNumber
     )!;
 
+    // Convert the candidate's relative position within their
+    // shift to the overall examination score distribution.
+    // A zero-variance shift uses the overall mean to avoid
+    // division by zero.
     const marks =
       shift.sd === 0
         ? overall.mean
@@ -70,11 +95,18 @@ export function normalizeAndRank(
 
     return {
       ...candidate,
+
+      // Store normalized marks as integer hundredths,
+      // preserving the required two-decimal precision.
       normalizedHundredths: Math.round(marks * 100),
     };
   });
 
-  // Merit list ordering
+  // Merit ordering:
+  // 1. Higher normalized marks.
+  // 2. Fewer incorrect answers.
+  // 3. Earlier date of birth.
+  // 4. Application ID for deterministic final tie-breaking.
   normalized.sort(
     (a, b) =>
       b.normalizedHundredths -
@@ -86,11 +118,15 @@ export function normalizeAndRank(
   );
 
   return {
+    // Preserve statistics for auditing each result revision
+    // and explaining future normalization changes.
     statistics: {
       overall,
       shifts: Object.fromEntries(shiftStatistics),
     },
 
+    // Keep the source score reference alongside the normalized
+    // mark and its one-based position in the merit list.
     entries: normalized.map((candidate, index) => ({
       applicationId: candidate.applicationId,
       scoreId: candidate.scoreId,

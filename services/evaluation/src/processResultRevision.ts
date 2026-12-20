@@ -4,6 +4,8 @@ import { prisma } from "./db";
 import { calculateScore } from "./scoring";
 import { normalizeAndRank } from "./normalization";
 
+// Each result revision references a specific answer-key
+// identifier and version for every included examination shift.
 const keyVersionsSchema = z.record(
   z.string(),
   z.object({
@@ -12,6 +14,13 @@ const keyVersionsSchema = z.record(
   })
 );
 
+/**
+ * Processes a result revision using its selected answer keys.
+ *
+ * Scores, normalized marks, merit ranks and revision status
+ * are committed atomically. Previously created score records
+ * and published result revisions remain preserved.
+ */
 export async function processResultRevision(
   revisionId: string
 ) {
@@ -21,19 +30,26 @@ export async function processResultRevision(
         where: { id: revisionId },
       });
 
+      // Serialize examination-level operations using a
+      // transaction-scoped PostgreSQL advisory lock.
       await tx.$queryRaw`
         SELECT 1 AS locked
         FROM pg_advisory_xact_lock(hashtext(${initial.examId}))
       `;
 
+      // Reload the revision after acquiring the lock because
+      // another worker may have completed it while waiting.
       const revision = await tx.resultRevision.findUniqueOrThrow({
         where: { id: revisionId },
       });
 
+      // Repeated delivery of an already-processed revision
+      // does not create another set of result entries.
       if (revision.status !== "DRAFT") {
         return { alreadyCompleted: true };
       }
 
+      // Prevent scoring while known scan batches remain incomplete.
       const pendingBatches = await tx.scanBatch.count({
         where: {
           examId: revision.examId,
@@ -45,6 +61,8 @@ export async function processResultRevision(
         throw new Error("Incomplete scan batches");
       }
 
+      // Use the answer-key versions stored in this revision,
+      // not whichever keys happen to be latest during execution.
       const keyVersions = keyVersionsSchema.parse(
         revision.keyVersions
       );
@@ -72,6 +90,8 @@ export async function processResultRevision(
           where: { id: selectedKey.keyId },
         });
 
+        // Ensure the selected key belongs to the correct
+        // examination, shift and recorded version.
         if (
           key.examId !== revision.examId ||
           key.shiftNumber !== sheet.shiftNumber ||
@@ -85,6 +105,9 @@ export async function processResultRevision(
           key.questions
         );
 
+        // Each sheet and answer-key combination owns a score record.
+        // Reuse existing records without overwriting historical marks.
+        // A revised key creates a separate score record.
         const score = await tx.score.upsert({
           where: {
             sheetId_keyId: {
@@ -110,8 +133,13 @@ export async function processResultRevision(
         });
       }
 
+      // Normalization depends on the overall score distribution.
+      // A change in one shift may affect normalized marks
+      // and merit ranks across other shifts as well.
       const normalized = normalizeAndRank(candidates);
 
+      // Store revision-specific results while retaining
+      // entries belonging to previous result revisions.
       await tx.resultEntry.createMany({
         data: normalized.entries.map((entry) => ({
           revisionId,
@@ -119,6 +147,8 @@ export async function processResultRevision(
         })),
       });
 
+      // READY means scoring has completed successfully.
+      // Publication is a separate validated and scheduled operation.
       await tx.resultRevision.update({
         where: { id: revisionId },
         data: {
@@ -133,6 +163,9 @@ export async function processResultRevision(
         status: "READY",
       };
     },
+
+    // Scoring receives a separate acquisition deadline
+    // and a larger execution budget for batch processing.
     { maxWait: 10000, timeout: 60000 }
   );
 }
