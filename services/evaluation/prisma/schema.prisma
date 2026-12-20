@@ -1,0 +1,175 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BatchStatus {
+  UPLOADING
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ResultStatus {
+  DRAFT
+  READY
+  PUBLISHED
+}
+
+model EvaluationCandidate {
+  applicationId String   @id
+  candidateId   String
+  examId        String
+  candidateName String
+  shiftNumber   Int
+  dateOfBirth   DateTime @db.Date
+
+  sheet   AnswerSheet?
+  results ResultEntry[]
+
+  @@unique([candidateId, examId])
+  @@index([examId, shiftNumber])
+}
+
+model ScanBatch {
+  id             String      @id @default(uuid())
+  examId         String
+  hubId          String
+  shiftNumber    Int
+  checksum       String
+  expectedChunks Int
+  status         BatchStatus @default(UPLOADING)
+  error          String?
+  createdAt      DateTime    @default(now())
+  completedAt    DateTime?
+
+  chunks ScanChunk[]
+  sheets AnswerSheet[]
+
+  @@unique([examId, checksum])
+  @@index([examId, status])
+}
+
+model ScanChunk {
+  batchId     String
+  chunkNumber Int
+  checksum    String
+  objectKey   String @unique
+  sizeBytes   Int
+
+  batch ScanBatch @relation(fields: [batchId], references: [id])
+
+  @@id([batchId, chunkNumber])
+}
+
+model AnswerSheet {
+  id            String   @id @default(uuid())
+  applicationId String   @unique
+  examId        String
+  shiftNumber   Int
+  batchId       String
+  sourceSheetId String
+  contentHash   String
+  answers       Json
+  createdAt     DateTime @default(now())
+
+  candidate EvaluationCandidate @relation(fields: [applicationId], references: [applicationId])
+  batch     ScanBatch           @relation(fields: [batchId], references: [id])
+  scores    Score[]
+
+  @@unique([examId, sourceSheetId])
+  @@index([examId, shiftNumber])
+}
+
+model AnswerKey {
+  id          String   @id @default(uuid())
+  examId      String
+  shiftNumber Int
+  version     Int
+  isFinal     Boolean  @default(false)
+  questions   Json
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  scores Score[]
+
+  @@unique([examId, shiftNumber, version])
+}
+
+model Score {
+  id               String   @id @default(uuid())
+  sheetId          String
+  keyId            String
+  rawQuarterPoints Int
+  correctCount     Int
+  wrongCount       Int
+  blankCount       Int
+  droppedCount     Int
+  details          Json
+  createdAt        DateTime @default(now())
+
+  sheet   AnswerSheet   @relation(fields: [sheetId], references: [id])
+  key     AnswerKey     @relation(fields: [keyId], references: [id])
+  results ResultEntry[]
+
+  @@unique([sheetId, keyId])
+}
+
+model ResultRevision {
+  id          String       @id @default(uuid())
+  examId      String
+  version     Int
+  status      ResultStatus @default(DRAFT)
+  keyVersions Json
+  statistics  Json
+  reason      String?
+  scheduledAt DateTime?
+  publishedAt DateTime?
+  createdAt   DateTime     @default(now())
+
+  entries ResultEntry[]
+
+  @@unique([examId, version])
+}
+
+model ResultEntry {
+  revisionId           String
+  applicationId        String
+  scoreId              String
+  normalizedHundredths Int
+  meritRank            Int
+
+  revision  ResultRevision      @relation(fields: [revisionId], references: [id])
+  candidate EvaluationCandidate @relation(fields: [applicationId], references: [applicationId])
+  score     Score               @relation(fields: [scoreId], references: [id])
+
+  @@id([revisionId, applicationId])
+  @@unique([revisionId, meritRank])
+}
+
+model ProcessedEvent {
+  eventId     String   @id
+  processedAt DateTime @default(now())
+}
+
+model OutboxEvent {
+  id            String   @id @default(uuid())
+  eventType     String
+  eventVersion  Int      @default(1)
+  aggregateId   String
+  correlationId String
+  dedupeKey     String   @unique
+  payload       Json
+  createdAt     DateTime @default(now())
+  publishedAt   DateTime?
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+
+  @@index([publishedAt, nextAttemptAt])
+}

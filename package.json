@@ -1,0 +1,29 @@
+{
+  "name": "parikshahub",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev:all": "concurrently -k -n app,gateway,app-outbox,logistics-consumer,logistics-outbox,allocation,admit,logistics-api,eval-outbox,scan,scoring,candidate,eval-api,web \"npm run dev -w services/application\" \"npm run dev -w simulators/payment-gateway\" \"npm run outbox -w services/application\" \"npm run consumer -w services/logistics\" \"npm run outbox -w services/logistics\" \"npm run allocation-worker -w services/logistics\" \"npm run admit-worker -w services/logistics\" \"npm run dev -w services/logistics\" \"npm run outbox -w services/evaluation\" \"npm run scan-worker -w services/evaluation\" \"npm run scoring-worker -w services/evaluation\" \"npm run candidate-consumer -w services/evaluation\" \"npm run dev -w services/evaluation\" \"npm run dev -w apps/web\"",
+    "start:local": "node scripts/bootstrap.mjs",
+    "dev:test": "concurrently -k -n app,gateway,app-outbox,logistics-consumer,logistics-outbox,allocation,logistics-api,eval-outbox,scan,scoring,candidate,eval-api,web \"npm run dev -w services/application\" \"npm run dev -w simulators/payment-gateway\" \"npm run outbox -w services/application\" \"npm run consumer -w services/logistics\" \"npm run outbox -w services/logistics\" \"npm run allocation-worker -w services/logistics\" \"npm run dev -w services/logistics\" \"npm run outbox -w services/evaluation\" \"npm run scan-worker -w services/evaluation\" \"npm run scoring-worker -w services/evaluation\" \"npm run candidate-consumer -w services/evaluation\" \"npm run dev -w services/evaluation\" \"npm run dev -w apps/web\"",
+    "test:scenarios": "node tests/run-scenarios.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "private": true,
+  "workspaces": [
+    "services/application",
+    "simulators/payment-gateway",
+    "services/logistics",
+    "services/evaluation",
+    "apps/web"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "concurrently": "^10.1.0",
+    "pg": "^8.23.1"
+  }
+}

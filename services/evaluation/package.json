@@ -1,0 +1,36 @@
+{
+  "name": "evaluation",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "outbox": "tsx src/workers/outbox.ts",
+    "scan-worker": "tsx src/workers/scanBatch.ts",
+    "scoring-worker": "tsx src/workers/scoring.ts",
+    "candidate-consumer": "tsx src/workers/candidate.ts",
+    "dev": "tsx watch src/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@prisma/client": "^6.19.0",
+    "amqplib": "^2.4.4",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.8",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.20.8",
+    "prisma": "^6.19.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Candidate {
+  id           String        @id @default(uuid())
+  name         String
+  email        String        @unique
+  phone        String
+  passwordHash String
+  dateOfBirth  DateTime      @db.Date
+  photoKey     String?
+  applications Application[]
+  createdAt    DateTime      @default(now())
+}
+
+model Application {
+  id                  String    @id @default(uuid())
+  candidateId         String
+  examId              String
+  districtPreferences String[]
+  requiresGroundFloor Boolean   @default(false)
+  requiresScribe      Boolean   @default(false)
+  feeWaived           Boolean   @default(false)
+  feePaise            Int       @default(50000)
+  submittedAt         DateTime  @default(now())
+  eligibleAt          DateTime?
+
+  candidate Candidate @relation(fields: [candidateId], references: [id])
+  payment   Payment?
+
+  @@unique([candidateId, examId])
+  @@index([examId, submittedAt])
+}
+
+enum PaymentStatus {
+  PENDING
+  UNKNOWN
+  PAID
+  FAILED
+}
+
+model Payment {
+  id                   String        @id @default(uuid())
+  applicationId        String        @unique
+  merchantReference    String        @unique
+  gatewayTransactionId String?       @unique
+  amountPaise          Int
+  status               PaymentStatus @default(PENDING)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  application Application @relation(fields: [applicationId], references: [id])
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid())
+  eventType     String
+  eventVersion  Int       @default(1)
+  aggregateId   String
+  correlationId String
+  dedupeKey     String    @unique
+  payload       Json
+  createdAt     DateTime  @default(now())
+  publishedAt   DateTime?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+
+  @@index([publishedAt, nextAttemptAt])
+}

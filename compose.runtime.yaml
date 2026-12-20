@@ -1,0 +1,159 @@
+x-runtime: &runtime
+  image: parikshahub-runtime:local
+  pull_policy: never
+  init: true
+  depends_on:
+    bootstrap:
+      condition: service_completed_successfully
+    rabbitmq:
+      condition: service_healthy
+
+x-application: &application
+  <<: *runtime
+  env_file:
+    - services/application/.env.example
+  environment:
+    DATABASE_URL: postgresql://application_user:${APP_DB_PASSWORD}@postgres:5432/applications_db
+    RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+    GATEWAY_URL: http://payment-gateway:4001
+
+x-logistics: &logistics
+  <<: *runtime
+  env_file:
+    - services/logistics/.env.example
+  environment:
+    DATABASE_URL: postgresql://logistics_user:${LOGISTICS_DB_PASSWORD}@postgres:5432/logistics_db
+    RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+    S3_ENDPOINT: http://object-storage:8333
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+    S3_SECRET_KEY: ${S3_SECRET_KEY}
+
+x-evaluation: &evaluation
+  <<: *runtime
+  env_file:
+    - services/evaluation/.env.example
+  environment:
+    DATABASE_URL: postgresql://evaluation_user:${EVALUATION_DB_PASSWORD}@postgres:5432/evaluation_db
+    RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+    S3_ENDPOINT: http://object-storage:8333
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+    S3_SECRET_KEY: ${S3_SECRET_KEY}
+
+services:
+  postgres:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  rabbitmq:
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && su-exec rabbitmq rabbitmq-diagnostics -q check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  bootstrap:
+    image: parikshahub-runtime:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APPLICATION_DB_URL: postgresql://application_user:${APP_DB_PASSWORD}@postgres:5432/applications_db
+      LOGISTICS_DB_URL: postgresql://logistics_user:${LOGISTICS_DB_PASSWORD}@postgres:5432/logistics_db
+      EVALUATION_DB_URL: postgresql://evaluation_user:${EVALUATION_DB_PASSWORD}@postgres:5432/evaluation_db
+    command:
+      - sh
+      - -ec
+      - |
+        cd /app/services/application
+        DATABASE_URL="$$APPLICATION_DB_URL" npm exec -- prisma migrate deploy
+
+        cd /app/services/logistics
+        DATABASE_URL="$$LOGISTICS_DB_URL" npm exec -- prisma migrate deploy
+
+        cd /app/services/evaluation
+        DATABASE_URL="$$EVALUATION_DB_URL" npm exec -- prisma migrate deploy
+
+        cd /app
+        DATABASE_URL="$$LOGISTICS_DB_URL" npm run seed -w services/logistics
+
+  application-api:
+    <<: *application
+    command: ["npm", "run", "dev", "-w", "services/application"]
+    ports:
+      - "127.0.0.1:3001:3001"
+
+  app-outbox:
+    <<: *application
+    command: ["npm", "run", "outbox", "-w", "services/application"]
+
+  payment-gateway:
+    <<: *runtime
+    env_file:
+      - simulators/payment-gateway/.env.example
+    environment:
+      DATABASE_URL: postgresql://gateway_user:${GATEWAY_DB_PASSWORD}@postgres:5432/gateway_db
+      APPLICATION_CALLBACK_URL: http://application-api:3001/payments/callback
+    command: ["npm", "run", "dev", "-w", "simulators/payment-gateway"]
+    ports:
+      - "127.0.0.1:4001:4001"
+
+  logistics-api:
+    <<: *logistics
+    command: ["npm", "run", "dev", "-w", "services/logistics"]
+    ports:
+      - "127.0.0.1:3002:3002"
+
+  logistics-consumer:
+    <<: *logistics
+    command: ["npm", "run", "consumer", "-w", "services/logistics"]
+
+  logistics-outbox:
+    <<: *logistics
+    command: ["npm", "run", "outbox", "-w", "services/logistics"]
+
+  allocation-worker:
+    <<: *logistics
+    command: ["npm", "run", "allocation-worker", "-w", "services/logistics"]
+
+  admit-worker:
+    <<: *logistics
+    command: ["npm", "run", "admit-worker", "-w", "services/logistics"]
+
+  evaluation-api:
+    <<: *evaluation
+    command: ["npm", "run", "dev", "-w", "services/evaluation"]
+    ports:
+      - "127.0.0.1:3003:3003"
+
+  evaluation-outbox:
+    <<: *evaluation
+    command: ["npm", "run", "outbox", "-w", "services/evaluation"]
+
+  candidate-consumer:
+    <<: *evaluation
+    command: ["npm", "run", "candidate-consumer", "-w", "services/evaluation"]
+
+  scan-worker:
+    <<: *evaluation
+    command: ["npm", "run", "scan-worker", "-w", "services/evaluation"]
+
+  scoring-worker:
+    <<: *evaluation
+    command: ["npm", "run", "scoring-worker", "-w", "services/evaluation"]
+
+  web:
+    <<: *runtime
+    environment:
+      APPLICATION_API_URL: http://application-api:3001
+      LOGISTICS_API_URL: http://logistics-api:3002
+      EVALUATION_API_URL: http://evaluation-api:3003
+    command: ["npm", "run", "dev", "-w", "apps/web", "--", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:5173:5173"

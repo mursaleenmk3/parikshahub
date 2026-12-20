@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/generated/prisma
+**/.env
+**/.env.*
+!**/.env.example
+**/dist
+**/*.log
+tests/output

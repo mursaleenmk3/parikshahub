@@ -1,0 +1,133 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model EligibleApplication {
+  id                  String   @id
+  candidateId         String
+  examId              String
+  candidateName       String
+  dateOfBirth         DateTime @db.Date
+  photoKey            String?
+  districtPreferences String[]
+  requiresGroundFloor Boolean
+  requiresScribe      Boolean
+  submittedAt         DateTime
+
+  allocation Allocation?
+  admitCards AdmitCard[]
+
+  @@unique([candidateId, examId])
+  @@index([examId, submittedAt])
+}
+
+model ProcessedEvent {
+  eventId     String   @id
+  processedAt DateTime @default(now())
+}
+
+model Centre {
+  id       String        @id
+  name     String
+  district String
+  active   Boolean       @default(true)
+  shifts   CentreShift[]
+}
+
+model CentreShift {
+  id          String   @id
+  centreId    String
+  examId      String
+  shiftNumber Int
+  startsAt    DateTime
+
+  centre Centre @relation(fields: [centreId], references: [id])
+  seats  Seat[]
+
+  @@unique([centreId, examId, shiftNumber])
+}
+
+model Seat {
+  id              String  @id
+  centreShiftId   String
+  seatNumber      Int
+  groundFloor     Boolean @default(false)
+  scribeSupported Boolean @default(false)
+
+  centreShift CentreShift @relation(fields: [centreShiftId], references: [id])
+  allocation  Allocation?
+
+  @@unique([centreShiftId, seatNumber])
+}
+
+model Allocation {
+  applicationId String   @id
+  seatId        String   @unique
+  version       Int      @default(1)
+  allocatedAt   DateTime @default(now())
+
+  application EligibleApplication @relation(fields: [applicationId], references: [id])
+  seat        Seat                @relation(fields: [seatId], references: [id])
+}
+
+enum RunStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model AllocationRun {
+  id          String    @id @default(uuid())
+  examId      String
+  status      RunStatus @default(PENDING)
+  error       String?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([examId, status])
+}
+
+enum AdmitCardStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+model AdmitCard {
+  id            String          @id @default(uuid())
+  applicationId String
+  version       Int
+  status        AdmitCardStatus @default(PENDING)
+  objectKey     String?
+  qrToken       String          @unique @default(uuid())
+  readyAt       DateTime?
+  revokedAt     DateTime?
+  createdAt     DateTime        @default(now())
+
+  application EligibleApplication @relation(fields: [applicationId], references: [id])
+
+  @@unique([applicationId, version])
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid())
+  eventType     String
+  eventVersion  Int       @default(1)
+  aggregateId   String
+  correlationId String
+  dedupeKey     String    @unique
+  payload       Json
+  createdAt     DateTime  @default(now())
+  publishedAt   DateTime?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+
+  @@index([publishedAt, nextAttemptAt])
+}

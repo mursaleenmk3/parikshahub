@@ -1,0 +1,43 @@
+{
+  "name": "logistics",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "consumer": "tsx src/workers/eligibility.ts",
+    "seed": "tsx src/seed.ts",
+    "allocate:test": "tsx src/testAllocation.ts",
+    "outbox": "tsx src/workers/outbox.ts",
+    "allocate:request": "tsx src/requestAllocation.ts",
+    "allocation-worker": "tsx src/workers/allocation.ts",
+    "admit-worker": "tsx src/workers/admitCard.ts",
+    "dev": "tsx watch src/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@prisma/client": "^6.19.0",
+    "amqplib": "^2.4.4",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pdfkit": "^0.21.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.8",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^26.6.12",
+    "@types/pdfkit": "^0.17.7",
+    "@types/qrcode": "^1.5.6",
+    "prisma": "^6.19.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

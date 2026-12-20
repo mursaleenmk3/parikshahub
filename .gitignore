@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+*.log
+# Generated clients and local artifacts
+**/generated/prisma/
+tests/output/
+*.pem
+*.key
+/Untitled.java
