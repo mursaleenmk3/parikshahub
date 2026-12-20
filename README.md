@@ -99,7 +99,22 @@ Detailed implementation decisions and trade-offs are documented in
 [Solution](docs/solution.md).
 
 ---
+## Key Implementation Files
 
+| Engineering Concept | Implementation |
+|---|---|
+| Payment Idempotency | [payment.ts](services/application/src/payment.ts) |
+| Transactional Outbox | [outbox.ts](services/application/src/workers/outbox.ts) |
+| Fair Seat Allocation | [allocation.ts](services/logistics/src/allocation.ts) |
+| Admit Card Recovery | [generateAdmitCard.ts](services/logistics/src/generateAdmitCard.ts) |
+| Event Deduplication | [candidateAllocated.ts](services/evaluation/src/candidateAllocated.ts) |
+| Scoring | [scoring.ts](services/evaluation/src/scoring.ts) |
+| Normalization | [normalization.ts](services/evaluation/src/normalization.ts) |
+| Result Revision | [processResultRevision.ts](services/evaluation/src/processResultRevision.ts) |
+
+These files include targeted comments explaining business rules,
+correctness guarantees, concurrency handling and recovery mechanisms.
+---
 ## Quick Start
 
 **Prerequisites:** Docker and Docker Compose.
