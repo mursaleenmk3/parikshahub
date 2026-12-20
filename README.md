@@ -338,7 +338,34 @@ parikshahub/
 - Detailed limitations and AI-assisted development disclosures are
   recorded in the solution document.
 
-## Walkthrough
+## Live Demo & Walkthrough
 
-[Watch the ParikshaHub walkthrough](https://drive.google.com/file/d/1wEKcFo_vQOcnnVhhCLwgV6pfXXAEYDW9/view?usp=sharing)
+| Resource | Link |
+|---|---|
+| Live Application | [Open ParikshaHub](https://regulate-blush-alias.ngrok-free.dev/) |
+| Walkthrough Video | [Watch Demo](https://drive.google.com/file/d/1wEKcFo_vQOcnnVhhCLwgV6pfXXAEYDW9/view?usp=sharing) |
+
+### Demo Credentials
+
+**Candidate Portal**
+
+Register a new candidate using synthetic details, or use
+the demonstration credentials provided in the submission form.
+
+**Admin Portal**
+
+Live admin access credentials are provided separately in the
+submission form.
+
+For local Docker installations, use:
+
+```text
+local_admin_demo_key
+```
+
+> The live demonstration is temporarily exposed through an
+> ngrok tunnel. All examination data and payments are simulated.
+> This environment is intended for evaluation, not production use.
+
+---
 <!-- Insert public walkthrough video link before submission -->
